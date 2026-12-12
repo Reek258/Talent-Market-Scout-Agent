@@ -1,10 +1,11 @@
-﻿"""Adzuna API client."""
+﻿"""Adzuna API client and LangChain tool."""
 from __future__ import annotations
 
 from typing import Any
 
 import requests
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+from langchain_core.tools import tool
 
 from src.config import (
     ADZUNA_APP_ID,
@@ -12,6 +13,7 @@ from src.config import (
     ADZUNA_BASE_URL,
     REQUEST_TIMEOUT_SECONDS,
     RESULTS_PER_PAGE,
+    MAX_PAGES_PER_CALL,
 )
 from src.schemas import Posting, SearchResult
 
@@ -44,7 +46,7 @@ def _get(url: str, params: dict[str, Any]) -> dict[str, Any]:
     return resp.json()
 
 
-def search_jobs(
+def fetch_jobs_page(
     what: str,
     where: str,
     country: str = "in",
@@ -54,16 +56,19 @@ def search_jobs(
 ) -> SearchResult:
     """Fetch one page of jobs from Adzuna."""
     _require_credentials()
+    country = (country or "in").strip().lower()
+    page = max(1, min(int(page), MAX_PAGES_PER_CALL))
+    results_per_page = min(max(int(results_per_page), 1), 50)
     url = f"{ADZUNA_BASE_URL}/{country}/search/{page}"
     params: dict[str, Any] = {
         "app_id": ADZUNA_APP_ID,
         "app_key": ADZUNA_APP_KEY,
         "what": what,
         "where": where,
-        "results_per_page": min(max(results_per_page, 1), 50),
+        "results_per_page": results_per_page,
     }
     if max_days_old is not None:
-        params["max_days_old"] = max_days_old
+        params["max_days_old"] = int(max_days_old)
 
     data = _get(url, params)
     postings: list[Posting] = []
@@ -91,3 +96,41 @@ def search_jobs(
         total_available=int(data.get("count", 0) or 0),
         page=page,
     )
+
+
+# Backward-compatible name used by Phase 1.
+def search_jobs(*args, **kwargs) -> SearchResult:
+    return fetch_jobs_page(*args, **kwargs)
+
+
+@tool("search_jobs", response_format="content_and_artifact")
+def search_jobs_tool(
+    what: str,
+    where: str,
+    country: str = "in",
+    page: int = 1,
+    max_days_old: int = 30,
+) -> tuple[str, dict[str, Any]]:
+    """Search live job postings from Adzuna. Use specific role titles and locations."""
+    try:
+        result = fetch_jobs_page(
+            what=what,
+            where=where,
+            country=country,
+            page=page,
+            max_days_old=max_days_old,
+        )
+    except Exception as e:
+        return (f"ERROR: {type(e).__name__}: {e}", {"error": str(e), "postings": [], "total_available": 0})
+
+    postings = [p.model_dump() for p in result.postings]
+    summary = (
+        f"Fetched {len(postings)} postings (total_available={result.total_available}, "
+        f"page={result.page}, what='{what}', where='{where}', country='{country}', max_days_old={max_days_old})."
+    )
+    return summary, {
+        "postings": postings,
+        "total_available": result.total_available,
+        "page": result.page,
+        "query": {"what": what, "where": where, "country": country, "max_days_old": max_days_old},
+    }

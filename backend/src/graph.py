@@ -2,24 +2,31 @@
 from __future__ import annotations
 
 from langgraph.graph import StateGraph, START, END
-from langgraph.checkpoint.memory import MemorySaver
+from langgraph.prebuilt import ToolNode
 
 from src.state import GraphState
 from src.nodes.intake import intake, assess_request, ask_user, route_after_assess
 from src.nodes.plan import plan_search
+from src.nodes.search import search_agent, route_after_search, collect_and_dedupe
+from src.tools.adzuna import search_jobs_tool
 
 
-def _end_placeholder(state: GraphState) -> dict:
-    return {"status": "done_phase2"}
+def _end_node(state: GraphState) -> dict:
+    return {"status": "done"}
 
 
 def build_graph(checkpointer=None):
+    from langgraph.checkpoint.memory import MemorySaver
+
     g = StateGraph(GraphState)
     g.add_node("intake", intake)
     g.add_node("assess_request", assess_request)
     g.add_node("ask_user", ask_user)
     g.add_node("plan_search", plan_search)
-    g.add_node("end_phase2", _end_placeholder)
+    g.add_node("search_agent", search_agent)
+    g.add_node("tools", ToolNode([search_jobs_tool]))
+    g.add_node("collect_and_dedupe", collect_and_dedupe)
+    g.add_node("end_node", _end_node)
 
     g.add_edge(START, "intake")
     g.add_edge("intake", "assess_request")
@@ -28,8 +35,14 @@ def build_graph(checkpointer=None):
         "plan_search": "plan_search",
     })
     g.add_edge("ask_user", "assess_request")
-    g.add_edge("plan_search", "end_phase2")
-    g.add_edge("end_phase2", END)
+    g.add_edge("plan_search", "search_agent")
+    g.add_conditional_edges("search_agent", route_after_search, {
+        "tools": "tools",
+        "collect_and_dedupe": "collect_and_dedupe",
+    })
+    g.add_edge("tools", "search_agent")
+    g.add_edge("collect_and_dedupe", "end_node")
+    g.add_edge("end_node", END)
 
     return g.compile(checkpointer=checkpointer or MemorySaver())
 

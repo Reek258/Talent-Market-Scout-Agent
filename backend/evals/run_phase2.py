@@ -83,7 +83,15 @@ def main():
     results = []
     fake = FakeLLM()
 
-    with patch("src.nodes.intake._llm", return_value=fake):
+    class FakeSearchLLM:
+        def bind_tools(self, tools):
+            return self
+        def invoke(self, messages):
+            from langchain_core.messages import AIMessage
+            return AIMessage(content="No search needed for phase2 eval.")
+
+    with patch("src.nodes.intake._llm", return_value=fake), \
+         patch("src.nodes.search._llm", return_value=FakeSearchLLM()):
         # Case 1: clear request -> no pause
         g = build_graph()
         r, interrupts, err = run_case(
@@ -95,9 +103,15 @@ def main():
             "id": "P2-clear-no-pause",
             "what_it_checks": "Clear request does not pause",
             "input": "Data Analyst, Bangalore",
-            "expected": "no interrupt; status done_phase2; plan has role/location",
+            "expected": "no interrupt; graph reaches done; plan has role/location/country",
             "actual": f"interrupts={len(interrupts)} status={r.get('status')} plan={r.get('plan')}",
-            "pass": len(interrupts) == 0 and r.get("status") == "done_phase2" and r.get("plan", {}).get("location") == "Bangalore",
+            "pass": (
+                len(interrupts) == 0
+                and r.get("status") == "done"
+                and r.get("plan", {}).get("location") == "Bangalore"
+                and r.get("plan", {}).get("country_code") == "in"
+                and "Data Analyst" in (r.get("plan", {}).get("role_queries") or [])
+            ),
         })
 
         # Case 2: ambiguous -> pauses with 1-3 questions
@@ -134,7 +148,7 @@ def main():
             "expected": "1 interrupt then done; clarification answer stored; role normalized",
             "actual": f"interrupts={len(interrupts)} status={r.get('status')} clarifications={clarifs} role={r.get('request',{}).get('role')} location={r.get('request',{}).get('location')}",
             "pass": (
-                len(interrupts) == 1 and err is None and r.get("status") == "done_phase2"
+                len(interrupts) == 1 and err is None and r.get("status") == "done"
                 and len(clarifs) == 1 and clarifs[0].get("answer") == "software engineer, Austin"
                 and r.get("request", {}).get("role") == "Software Engineer"
                 and "Austin" in (r.get("request", {}).get("location") or "")
@@ -157,7 +171,7 @@ def main():
             "expected": "2 interrupts then done; clarify_rounds==2; assumption recorded",
             "actual": f"interrupts={len(interrupts)} status={r.get('status')} rounds={r.get('clarify_rounds')} assumptions={assumptions}",
             "pass": (
-                len(interrupts) == 2 and err is None and r.get("status") == "done_phase2"
+                len(interrupts) == 2 and err is None and r.get("status") == "done"
                 and r.get("clarify_rounds") == 2 and len(assumptions) >= 1
             ),
         })
