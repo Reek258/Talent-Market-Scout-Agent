@@ -4,6 +4,8 @@ from __future__ import annotations
 from typing import Annotated, Any, Literal, Optional, TypedDict
 from operator import add
 
+from langgraph.graph.message import add_messages
+
 
 class Request(TypedDict, total=False):
     role: str
@@ -41,7 +43,7 @@ class GraphState(TypedDict, total=False):
 
     # planning/search
     plan: Plan
-    messages: Annotated[list[Any], add]
+    messages: Annotated[list[Any], add_messages]
     postings: list[dict]
     total_available: int
     retry_count: int

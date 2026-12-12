@@ -84,14 +84,30 @@ def main():
     fake = FakeLLM()
 
     class FakeSearchLLM:
+        def __init__(self):
+            self.n = 0
         def bind_tools(self, tools):
             return self
         def invoke(self, messages):
-            from langchain_core.messages import AIMessage
-            return AIMessage(content="No search needed for phase2 eval.")
+            from langchain_core.messages import AIMessage, ToolMessage
+            self.n += 1
+            if messages and isinstance(messages[-1], ToolMessage):
+                return AIMessage(content="done")
+            return AIMessage(content="", tool_calls=[{
+                "name": "search_jobs",
+                "args": {"what": "Data Analyst", "where": "Bangalore", "country": "in", "page": 1, "max_days_old": 30},
+                "id": f"p2s{self.n}",
+                "type": "tool_call",
+            }])
+
+    def fake_fetch(*args, **kwargs):
+        from src.schemas import SearchResult, Posting
+        postings = [Posting(id=str(i), title="Data Analyst", company=f"C{i}", location="Bangalore", description="", created="2026-01-01", salary_min=None, salary_max=None, salary_is_predicted=0, url="", currency="INR") for i in range(50)]
+        return SearchResult(postings=postings, total_available=200, page=1)
 
     with patch("src.nodes.intake._llm", return_value=fake), \
-         patch("src.nodes.search._llm", return_value=FakeSearchLLM()):
+         patch("src.nodes.search._llm", return_value=FakeSearchLLM()), \
+         patch("src.tools.adzuna.fetch_jobs_page", side_effect=fake_fetch):
         # Case 1: clear request -> no pause
         g = build_graph()
         r, interrupts, err = run_case(

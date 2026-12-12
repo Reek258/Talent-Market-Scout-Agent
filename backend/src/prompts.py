@@ -16,3 +16,15 @@ Rules:
 - If user already answered clarifications, use them. If still vague after 2 rounds, set is_clear=true, pick a sensible default, and record it in assumptions.
 - Never invent market data. Only normalize the request.
 """
+
+EXTRACT_SKILLS_SYSTEM = """Extract skills mentioned in job postings.
+
+Return structured output only.
+For each posting return posting_id and skills.
+Rules:
+- Include technical skills, tools, languages, frameworks, cloud/platforms, and relevant domain skills.
+- Use short canonical skill names where obvious (SQL, Python, Excel, Tableau, Power BI, AWS).
+- Do not invent skills not evidenced in title/description.
+- If no skills are clear, return an empty list for that posting.
+- List each skill once per posting.
+"""

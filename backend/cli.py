@@ -1,40 +1,55 @@
-﻿"""Phase 1 smoke: fetch real Adzuna results for a clear request."""
+﻿"""Current agent CLI (Phases 1-4): clarify + real search + dedupe + broaden."""
 from __future__ import annotations
 
 import json
 import sys
+import uuid
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from src.tools.adzuna import search_jobs, AdzunaError
+from langgraph.types import Command
+from src.graph import build_graph
 
 
 def main() -> int:
-    what = sys.argv[1] if len(sys.argv) > 1 else "data analyst"
-    where = sys.argv[2] if len(sys.argv) > 2 else "Bangalore"
-    country = sys.argv[3] if len(sys.argv) > 3 else "in"
-    try:
-        result = search_jobs(what=what, where=where, country=country, page=1)
-    except AdzunaError as e:
-        print(f"ERROR: {e}")
-        return 1
-    except Exception as e:
-        print(f"ERROR: {type(e).__name__}: {e}")
-        return 1
+    role = sys.argv[1] if len(sys.argv) > 1 else "Data Analyst"
+    location = sys.argv[2] if len(sys.argv) > 2 else "Bangalore"
+    thread_id = sys.argv[3] if len(sys.argv) > 3 else str(uuid.uuid4())
+    config = {"configurable": {"thread_id": thread_id}}
 
-    print(f"total_available={result.total_available} fetched={len(result.postings)}")
-    for p in result.postings[:5]:
-        print(json.dumps({
-            "id": p.id,
-            "title": p.title,
-            "company": p.company,
-            "location": p.location,
-            "created": p.created,
-            "salary_min": p.salary_min,
-            "salary_max": p.salary_max,
-            "salary_is_predicted": p.salary_is_predicted,
-        }, ensure_ascii=False))
+    graph = build_graph()
+    state = {"request": {"role": role, "location": location, "seniority": "any", "work_mode": "any", "currency": "local", "details": ""}, "country_code": "in"}
+    result = graph.invoke(state, config=config)
+
+    while "__interrupt__" in result:
+        intr = result["__interrupt__"][0]
+        payload = intr.value
+        print("INTERRUPT:" + json.dumps(payload, ensure_ascii=False))
+        for i, q in enumerate(payload.get("questions") or [], 1):
+            print(f"Q{i}: {q}")
+        answer = input("Answer> ").strip()
+        result = graph.invoke(Command(resume={"answer": answer}), config=config)
+
+    postings = result.get("postings") or []
+    stats = result.get("stats") or {}
+    print("DONE")
+    print(json.dumps({
+        "thread_id": thread_id,
+        "status": result.get("status"),
+        "request": result.get("request"),
+        "plan": result.get("plan"),
+        "retry_count": result.get("retry_count"),
+        "total_available": result.get("total_available"),
+        "postings_count": len(postings),
+        "sample_postings": [
+            {"title": p.get("title"), "company": p.get("company"), "location": p.get("location"), "salary_min": p.get("salary_min"), "salary_max": p.get("salary_max"), "salary_is_predicted": p.get("salary_is_predicted")}
+            for p in postings[:5]
+        ],
+        "stats": stats,
+        "assumptions": result.get("assumptions"),
+        "errors": result.get("errors"),
+    }, ensure_ascii=False, indent=2))
     return 0
 
 

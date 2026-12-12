@@ -7,7 +7,8 @@ from langgraph.prebuilt import ToolNode
 from src.state import GraphState
 from src.nodes.intake import intake, assess_request, ask_user, route_after_assess
 from src.nodes.plan import plan_search
-from src.nodes.search import search_agent, route_after_search, collect_and_dedupe
+from src.nodes.search import search_agent, route_after_search, collect_and_dedupe, route_after_collect, broaden_search
+from src.nodes.analyze import prepare_batches, fan_out_batches, analyse_batch, merge_and_compute
 from src.tools.adzuna import search_jobs_tool
 
 
@@ -26,6 +27,10 @@ def build_graph(checkpointer=None):
     g.add_node("search_agent", search_agent)
     g.add_node("tools", ToolNode([search_jobs_tool]))
     g.add_node("collect_and_dedupe", collect_and_dedupe)
+    g.add_node("broaden_search", broaden_search)
+    g.add_node("prepare_batches", prepare_batches)
+    g.add_node("analyse_batch", analyse_batch)
+    g.add_node("merge_and_compute", merge_and_compute)
     g.add_node("end_node", _end_node)
 
     g.add_edge(START, "intake")
@@ -41,7 +46,14 @@ def build_graph(checkpointer=None):
         "collect_and_dedupe": "collect_and_dedupe",
     })
     g.add_edge("tools", "search_agent")
-    g.add_edge("collect_and_dedupe", "end_node")
+    g.add_conditional_edges("collect_and_dedupe", route_after_collect, {
+        "broaden_search": "broaden_search",
+        "analyse_or_end": "prepare_batches",
+    })
+    g.add_edge("broaden_search", "search_agent")
+    g.add_conditional_edges("prepare_batches", fan_out_batches, ["analyse_batch", "merge_and_compute"])
+    g.add_edge("analyse_batch", "merge_and_compute")
+    g.add_edge("merge_and_compute", "end_node")
     g.add_edge("end_node", END)
 
     return g.compile(checkpointer=checkpointer or MemorySaver())
