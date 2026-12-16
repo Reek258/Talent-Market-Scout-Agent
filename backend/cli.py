@@ -47,9 +47,13 @@ def main() -> int:
             for p in postings[:5]
         ],
         "stats": stats,
+        "brief": result.get("brief"),
         "assumptions": result.get("assumptions"),
         "errors": result.get("errors"),
     }, ensure_ascii=False, indent=2))
+    if result.get("markdown"):
+        print("\n----- BRIEF (Markdown) -----\n")
+        print(result["markdown"])
     return 0
 
 

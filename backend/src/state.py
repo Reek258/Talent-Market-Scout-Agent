@@ -52,6 +52,7 @@ class GraphState(TypedDict, total=False):
     batch_results: Annotated[list[dict], add]
     stats: dict
     brief: dict
+    markdown: str
     assumptions: Annotated[list[str], add]
     errors: Annotated[list[str], add]
 

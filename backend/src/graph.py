@@ -9,6 +9,7 @@ from src.nodes.intake import intake, assess_request, ask_user, route_after_asses
 from src.nodes.plan import plan_search
 from src.nodes.search import search_agent, route_after_search, collect_and_dedupe, route_after_collect, broaden_search
 from src.nodes.analyze import prepare_batches, fan_out_batches, analyse_batch, merge_and_compute
+from src.nodes.brief import write_brief, render
 from src.tools.adzuna import search_jobs_tool
 
 
@@ -31,6 +32,8 @@ def build_graph(checkpointer=None):
     g.add_node("prepare_batches", prepare_batches)
     g.add_node("analyse_batch", analyse_batch)
     g.add_node("merge_and_compute", merge_and_compute)
+    g.add_node("write_brief", write_brief)
+    g.add_node("render", render)
     g.add_node("end_node", _end_node)
 
     g.add_edge(START, "intake")
@@ -53,7 +56,9 @@ def build_graph(checkpointer=None):
     g.add_edge("broaden_search", "search_agent")
     g.add_conditional_edges("prepare_batches", fan_out_batches, ["analyse_batch", "merge_and_compute"])
     g.add_edge("analyse_batch", "merge_and_compute")
-    g.add_edge("merge_and_compute", "end_node")
+    g.add_edge("merge_and_compute", "write_brief")
+    g.add_edge("write_brief", "render")
+    g.add_edge("render", "end_node")
     g.add_edge("end_node", END)
 
     return g.compile(checkpointer=checkpointer or MemorySaver())

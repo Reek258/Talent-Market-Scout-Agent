@@ -4,7 +4,12 @@ from __future__ import annotations
 from typing import Any
 
 import requests
-from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type
+from tenacity import (
+    retry,
+    stop_after_attempt,
+    wait_exponential,
+    retry_if_exception,
+)
 from langchain_core.tools import tool
 
 from src.config import (
@@ -19,7 +24,13 @@ from src.schemas import Posting, SearchResult
 
 
 class AdzunaError(RuntimeError):
-    pass
+    def __init__(self, message: str, retryable: bool = False):
+        super().__init__(message)
+        self.retryable = retryable
+
+
+class AdzunaJSONError(ValueError):
+    """Adzuna returned a body that is not valid JSON."""
 
 
 def _require_credentials() -> None:
@@ -29,8 +40,18 @@ def _require_credentials() -> None:
         )
 
 
+def _should_retry(exc: BaseException) -> bool:
+    if isinstance(exc, (requests.Timeout, requests.ConnectionError)):
+        return True
+    if isinstance(exc, AdzunaError):
+        return exc.retryable
+    if isinstance(exc, ValueError):  # bad JSON and similar
+        return True
+    return False
+
+
 @retry(
-    retry=retry_if_exception_type((requests.Timeout, requests.ConnectionError)),
+    retry=retry_if_exception(_should_retry),
     stop=stop_after_attempt(3),
     wait=wait_exponential(multiplier=1, min=1, max=8),
     reraise=True,
@@ -38,12 +59,15 @@ def _require_credentials() -> None:
 def _get(url: str, params: dict[str, Any]) -> dict[str, Any]:
     resp = requests.get(url, params=params, timeout=REQUEST_TIMEOUT_SECONDS)
     if resp.status_code == 429:
-        raise AdzunaError("Adzuna rate limit hit (429). Try again later or use cached responses.")
+        raise AdzunaError("Adzuna rate limit hit (429). Try again later or use cached responses.", retryable=True)
     if resp.status_code >= 500:
-        resp.raise_for_status()
+        raise AdzunaError(f"Adzuna server error ({resp.status_code}). Retry later.", retryable=True)
     if resp.status_code >= 400:
-        raise AdzunaError(f"Adzuna request failed ({resp.status_code}): {resp.text[:200]}")
-    return resp.json()
+        raise AdzunaError(f"Adzuna request failed ({resp.status_code}): {resp.text[:200]}", retryable=False)
+    try:
+        return resp.json()
+    except ValueError as e:
+        raise AdzunaJSONError(f"Adzuna returned invalid JSON: {e}") from e
 
 
 def fetch_jobs_page(

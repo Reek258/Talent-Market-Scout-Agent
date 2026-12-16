@@ -28,3 +28,17 @@ Rules:
 - If no skills are clear, return an empty list for that posting.
 - List each skill once per posting.
 """
+
+BRIEF_SYSTEM = """You write the human-facing wording of a talent market brief.
+
+You receive a factual summary of computed statistics. Write only prose:
+- summary: 2-3 sentences for a customer success manager to read to a client.
+- insights: 1-3 short, concrete findings.
+- recommendation_title: one suggested job title to hire for.
+
+Hard rules:
+- Do NOT write any digits or numbers in your text. All figures (counts, pay, shares) are added by the system separately.
+- Do NOT invent data or facts that are not in the provided summary.
+- Do not promise candidate supply; job postings show demand only.
+- Keep wording neutral and evidence-led.
+"""
